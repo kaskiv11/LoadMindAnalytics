@@ -1,0 +1,984 @@
+================================================================================
+ДОКУМЕНТАЦІЯ: ФОРМУВАННЯ AI-ПРОГНОЗУ ТА РЕКОМЕНДАЦІЙ
+LoadMind Analytics - ML & AI Architecture
+================================================================================
+
+1. ЗАГАЛЬНИЙ ОГЛЯД
+================================================================================
+Система прогнозування та рекомендацій використовує машинне навчання для:
+  ✓ Прогнозування навантаження на наступні дні
+  ✓ Генерації персональних рекомендацій
+  ✓ Оцінки стану здоров'я та відновлення
+  ✓ AI-подібної підтримки через чат
+
+
+2. МОДУЛЬ FORECASTING (modules/forecasting.py)
+================================================================================
+
+Клас: LoadForecaster
+Призначення: Прогнозування навантаження на тренування
+
+2.1 ПІДГОТОВКА ОЗНАК (prepare_features)
+────────────────────────────────────
+Метод: prepare_features(df) -> (features_df, target_array)
+
+Розраховується ЦІЛЬОВА ЗМІННА (target):
+  target_load = (heart_rate - 60) * duration
+  
+  Пояснення:
+    - resting_hr = 60 (базовий спокійний пульс)
+    - heart_rate - 60 = HR Reserve (резерв пульсу)
+    - Множимо на duration, щоб урахувати тривалість
+    - Результат = Інтегральне навантаження за сесію
+
+ОЗНАКИ (features), що розраховуються:
+  1. avg_hr          - Середня ЧСС за останні 3 сесії (rolling window)
+  2. max_hr          - Максимальна ЧСС за останні 3 сесії
+  3. avg_duration    - Середня тривалість за останні 3 сесії
+  4. avg_steps       - Середні кроки за останні 3 сесії
+  5. avg_calories    - Середні калорії за останні 3 сесії
+  6. day_of_week     - День тижня (0=Пн, 6=Нд) для циклічних закономірностей
+
+Обробка пропусків:
+  - Заповнюються середнім значенням через fillna(mean())
+
+Вихід:
+  - features: DataFrame (n_samples, 6 columns)
+  - target: numpy array (n_samples,) з target_load значеннями
+
+2.2 НАВЧАННЯ МОДЕЛІ (train)
+────────────────────────────────────
+Метод: train(df, model_type='linear')
+
+Процес:
+  1. Підготовка ознак: (X, y) = prepare_features(df)
+  2. Нормалізація: X_scaled = StandardScaler().fit_transform(X)
+  3. Вибір алгоритму за model_type:
+     
+     a) LinearRegression (model_type='linear')
+        - Простий лінійний зв'язок: y = w₁x₁ + w₂x₂ + ... + b
+        - Швидкий, інтерпретуємий
+        - Використання: базовий прогноз
+     
+     b) RandomForestRegressor (model_type='random_forest')
+        - 100 дерев ансамблю з випадковим розділенням
+        - Захист від переобучення
+        - Використання: коли є нелінійності в даних
+     
+     c) GradientBoostingRegressor (model_type='gradient_boost')
+        - 100 послідовно збірних дерев
+        - Найкращий для складних закономірностей
+        - Найповільніший, але часто найточніший
+  
+  4. Навчання: model.fit(X_scaled, y)
+  5. Оцінка: R² = model.score(X_scaled, y)
+
+Повернення:
+  {
+    'model_type': 'linear' | 'random_forest' | 'gradient_boost',
+    'r_squared': float (0-1),     # Коефіцієнт детермінації (1=ідеально)
+    'features': list,              # Імена ознак
+    'status': 'trained'
+  }
+
+Пояснення R²:
+  - R² = 1.0  → Модель ідеально передбачає
+  - R² = 0.7  → 70% варіації пояснено (хорошо)
+  - R² = 0.5  → 50% варіації пояснено (задовільно)
+  - R² < 0.3  → Модель слабка
+
+2.3 ПРОГНОЗ НА ОДНУ СЕСІЮ (predict_next_load)
+────────────────────────────────────
+Метод: predict_next_load(df) -> Dict
+
+Процес:
+  1. Якщо модель не навчена - навчаємо (train(df))
+  2. Підготовка ознак останнього рядка: last_features = features.iloc[-1:]
+  3. Нормалізація: X_scaled = scaler.transform(last_features)
+  4. Прогноз: predicted_load = model.predict(X_scaled)[0]
+  5. Категоризація: load_category = categorize_load(predicted_load)
+
+Повернення:
+  {
+    'predicted_load': float (100-3000),
+    'load_category': 'Low' | 'Medium' | 'High'
+  }
+
+Категоризація:
+  - Low:    predicted_load < 800
+  - Medium: 800 <= predicted_load < 1600
+  - High:   predicted_load >= 1600
+
+2.4 ПРОГНОЗ НА N ДНІВ (predict_next_n_days)
+────────────────────────────────────
+Метод: predict_next_n_days(df, n_days=7) -> List[Dict]
+
+Алгоритм (ітеративне прогнозування):
+  1. Беремо останній рядок даних як поточну ознаку
+  2. Для кожного дня від 1 до n_days:
+     a. Прогнозуємо навантаження для дня
+     b. Оновлюємо поточну ознаку для наступного дня:
+        - avg_hr *= 0.95 (слегка знижуємо, як природне відновлення)
+        - Обмежуємо max avg_hr = 150
+     c. Додаємо результат у список
+
+Повернення:
+  [
+    {'day': 1, 'predicted_load': 1250.5, 'load_category': 'High'},
+    {'day': 2, 'predicted_load': 1180.3, 'load_category': 'Medium'},
+    ...
+    {'day': 7, 'predicted_load': 950.0, 'load_category': 'Low'}
+  ]
+
+Примітка:
+  Простий лінійний спад (0.95 коефіцієнт) - це базовий підхід.
+  Для краще реалістичності можна використовувати складніші моделі.
+
+2.5 ПРОГНОЗ ДНІВ ВІДНОВЛЕННЯ (predict_recovery_days)
+────────────────────────────────────
+Метод: predict_recovery_days(df) -> int
+
+Алгоритм:
+  1. Розраховуємо середню ЧСС та тривалість за останні 3 сесії
+  2. Індекс навантаження: load_index = (avg_hr - 60) * avg_duration / 100
+  3. За индексом визначаємо дні відновлення:
+     - load_index > 2000  → 2 дні (важке)
+     - load_index > 1000  → 1 день (середнє)
+     - load_index ≤ 1000  → 0 днів (легке)
+
+Повернення: int (0-2)
+
+Причина:
+  - Після важких тренувань потрібно більше часу на відновлення
+  - Дані об'єднуються з профільним risk_index для остаточної рекомендації
+
+
+3. МОДУЛЬ ANALYSIS (modules/analysis.py)
+================================================================================
+
+Клас: TrainingAnalyzer
+Призначення: Розрахунок показників та статистики тренування
+
+3.1 РОЗРАХУНОК ТРЕНУВАЛЬНОГО НАВАНТАЖЕННЯ (calculate_training_load)
+────────────────────────────────────
+Метод: calculate_training_load(df) -> float
+
+Формула (HR Reserve Model):
+  
+  Для кожної сесії:
+    reserve = max_hr - resting_hr
+    intensity_factor = (session_hr - resting_hr) / reserve
+    session_load = intensity_factor * duration
+  
+  result = середнє(session_load) по всіх сесіях
+
+Параметри:
+  resting_heart_rate: Беремо з DataFrame, або за замовчуванням 60 уд/хв
+  hr_max: Теоретичний максимум 190 уд/хв
+  intensity_factor: Зажимаємо в [0.0, 1.5] для реалістичності
+
+Пояснення:
+  - Людина з resting_hr=50 має більший резерв, ніж з resting_hr=70
+  - Інтенсивність 0.5 означає 50% резерву (помірна)
+  - Інтенсивність 1.0+ означає максимум або понад (високе навантаження)
+
+Вихід: float (середнє навантаження на сесію)
+
+3.2 ПОВНИЙ АНАЛІЗ (get_full_analysis)
+────────────────────────────────────
+Метод: get_full_analysis(df) -> Dict
+
+Повертає об'єкт з 10+ ключами:
+
+  heart_rate:
+    avg: float
+    max: float
+    min: float
+
+  calories:
+    total: float
+    avg: float
+
+  duration:
+    total: float
+    avg: float
+
+  steps: {total, avg}
+  distance: {total, avg}
+  session_count: int
+  training_load: float (HR reserve model)
+  intensity_distribution: {high: count, medium: count, low: count}
+  activity_types: {running: count, cycling: count, ...}
+  trends:
+    heart_rate: {direction: 'up'|'down'|'stable', rate: float}
+    training_load: {direction: ..., rate: ...}
+  recovery: {readiness_score: 0-100, fatigue_index: ...}
+
+
+4. МОДУЛЬ RECOMMENDATIONS (modules/recommendations.py)
+================================================================================
+
+Клас: RecommendationEngine
+Призначення: Генерація персональних рекомендацій
+
+4.1 РЕКОМЕНДАЦІЇ НАВАНТАЖЕННЯ (get_load_recommendations)
+────────────────────────────────────
+Метод: get_load_recommendations(current_load, forecasted_load) -> Dict
+
+Розрахунок:
+  change_percent = ((forecasted_load - current_load) / current_load) * 100
+
+Логіка:
+  Якщо forecasted_load < current_load * 0.8:  (-20%)
+    action = 'Reduce Load'
+    reasoning = "Load decrease {abs(change_percent)}%. Reduce intensity/duration"
+    priority = 'High'
+  
+  Elif forecasted_load > current_load * 1.2:  (+20%)
+    action = 'Increase Load'
+    reasoning = "Load increase {change_percent}%. Ready for more challenging..."
+    priority = 'Medium'
+  
+  Else:
+    action = 'Maintain Current Load'
+    reasoning = "Load stable. Continue your plan"
+    priority = 'Low'
+
+Повернення:
+  {
+    'action': str,
+    'reasoning': str,
+    'priority': 'High' | 'Medium' | 'Low',
+    'change_percent': float
+  }
+
+4.2 РЕКОМЕНДАЦІЇ ВІДНОВЛЕННЯ (get_recovery_recommendations)
+────────────────────────────────────
+Метод: get_recovery_recommendations(df) -> List[str]
+
+Перевірки:
+  1. Достатність даних (< 3 сесій → "Insufficient data...")
+  
+  2. Недавня середня ЧСС за останні 3 сесії:
+     - avg_hr > 160 → "High recent heart rates. Add recovery days"
+  
+  3. Частота тренувань за останній тиждень:
+     - weekly_sessions > 6 → "You had {weekly_sessions} sessions. Take rest day"
+  
+  4. Тривалість останніх 3 тренувань:
+     - avg_duration > 90 хв → "Workouts long. Mix in shorter sessions"
+  
+  5. Якщо нема критеріїв:
+     - "Training balanced. Keep consistent effort!"
+
+Повернення: List[str] (1-3 рекомендації)
+
+4.3 РЕКОМЕНДАЦІЇ ІНТЕНСИВНОСТІ (get_intensity_recommendations)
+────────────────────────────────────
+Метод: get_intensity_recommendations(intensity_dict) -> List[str]
+
+intensity_dict структура:
+  {
+    'high': 5,      # кількість високоінтенсивних
+    'medium': 8,    # кількість помірних
+    'low': 4        # кількість низьких
+  }
+
+Розрахунки:
+  total = 5 + 8 + 4 = 17
+  high_percent = (5/17) * 100 = 29.4%
+  low_percent = (4/17) * 100 = 23.5%
+
+Перевірки:
+  1. high_percent > 60%:
+     "Too much high-intensity. Mix more moderate sessions"
+  
+  2. low_percent > 50%:
+     "Too much low-intensity. Gradually increase for better gains"
+  
+  3. 40% ≤ high_percent ≤ 60% AND 20% ≤ low_percent ≤ 40%:
+     "Well-balanced intensity. Excellent variety!"
+  
+  4. Якщо нема даних (total=0):
+     "Start tracking workouts..."
+
+4.4 РЕКОМЕНДАЦІЇ ОБСЯГУ (get_volume_recommendations)
+────────────────────────────────────
+Метод: get_volume_recommendations(df) -> List[str]
+
+КРОКИ:
+  Групуємо по датам, розраховуємо денний обсяг,
+  беремо середнє за весь період:
+  
+  avg_daily_steps = середнє(денні_кроки)
+  
+  Перевірки:
+    < 5,000:    "Aim for at least 5,000 steps daily"
+    5-10,000:   "Good! Try to reach 10,000"
+    > 10,000:   "Excellent! Very good daily activity"
+
+ТРИВАЛІСТЬ:
+  avg_duration = середнє(денна_тривалість_сесій)
+  
+  Перевірки:
+    < 30 хв:    "Aim for 30 minutes daily"
+    30-60 хв:   "Good! Try to reach 60 minutes"
+    > 60 хв:    "Excellent! 60+ minutes daily"
+
+
+5. BACKEND ФУНКЦІЇ ДЛЯ ПРОГНОЗУ (flask_app.py)
+================================================================================
+
+5.1 ПОБУДОВА ПРОФІЛЬНОГО ЕФЕКТУ (_build_profile_effect)
+────────────────────────────────────
+Метод: _build_profile_effect(user: dict) -> dict
+
+Входи з профілю користувача:
+  height_cm, weight_kg
+  blood_pressure_systolic, blood_pressure_diastolic
+  resting_heart_rate, hrv_baseline
+
+Розраховується:
+  1. BMI = weight_kg / (height_cm/100)²
+  2. Перевірки меж:
+     - BMI ≥ 30: factor *= 0.92 (ожиріння)
+     - BMI ≥ 25: factor *= 0.96 (надлишкова вага)
+     - BP ≥ 140/90: factor *= 0.90 (підвищений тиск)
+     - Resting HR ≥ 75: factor *= 0.94 (підвищена спокійна ЧСС)
+     - HRV ≥ 60 + RHR ≤ 60: factor *= 1.04 (добре відновлення)
+  
+  3. Профільний ризик-індекс (risk_index):
+     Розраховується як "відстань" від оптимальних значень:
+     - BMI: від 22 (оптимум)
+     - Systolic: від 120
+     - Diastolic: від 80
+     - Resting HR: від 58
+     - HRV: від 40-58 (оптимум)
+     
+     risk_index є від 0 (відмінно) до 100 (високий ризик)
+  
+  4. Дні відновлення (recovery_day_delta):
+     - risk_index ≥ 46: +2 дні
+     - risk_index ≥ 26: +1 день
+
+Повернення:
+  {
+    'forecast_factor': 0.8-1.1,       # Множник для навчання (пристосування)
+    'recovery_day_delta': 0-2,        # Додаткові дні відновлення
+    'risk_flags': ['high_bmi', ...],  # Прапорці ризику
+    'has_profile_data': bool,         # Чи заповнено профіль
+    'profile_risk_index': 0-100       # Індекс ризику
+  }
+
+Пояснення forecast_factor:
+  - factor = 1.0: нейтральний профіль
+  - factor < 1.0: підвищений ризик → знижуємо прогноз навантаження
+  - factor > 1.0: добре відновлення → можемо підвищити навантаження
+
+5.2 РЕКОМЕНДАЦІЇ ЗА ПРОФІЛЕМ (_build_profile_recommendations)
+────────────────────────────────────
+Метод: _build_profile_recommendations(user: dict) -> List[str]
+
+Генерує рекомендації на основі профільних ризиків:
+  - BMI ≥ 30: "Prioritize moderate intensity, daily mobility"
+  - BMI < 18.5: "Monitor fatigue, focus on recovery"
+  - BP elevated: "Reduce load peaks, add recovery days"
+  - Resting HR ≥ 75: "Reduce high-intensity, focus on Zone 2"
+  - HRV < 35: "Increase sleep, reduce high-intensity frequency"
+
+5.3 ПЕРСОНАЛЬНІ РЕКОМЕНДАЦІЇ (_build_personal_recommendations)
+────────────────────────────────────
+Метод: _build_personal_recommendations(analysis, profile, profile_effect, 
+                                       recovery_days, outlook) -> List[str]
+
+Генерує 1-5 персональних порад:
+
+  1. Профіль (якщо не заповнено):
+     "Complete profile to unlock better recommendations"
+  
+  2. Готовність до тренування (readiness_score):
+     - score < 45: "Readiness low. Keep low-intensity, prioritize sleep"
+  
+  3. Поділ інтенсивності:
+     - high_intensity_share ≥ 40%: "Add easy session between hard workouts"
+  
+  4. Тренд ЧСС:
+     - heart_rate напрям = 'up': "HR strain rising. Keep Zone 2 sessions"
+  
+  5. Попит на відновлення:
+     - recovery_days ≥ 2: "Plan full recovery day in next 3 days"
+  
+  6. Прогноз перевантаження:
+     - overload_level = 'high': "Avoid aggressive progression"
+  
+  7. Проекція ваги:
+     - status = 'gain': "Reduce meals 5-10%, avoid late snacks"
+     - status = 'loss': "Add post-workout protein-carb snack"
+  
+  8. Стійкість:
+     - "Personal signals stable. Keep your plan"
+
+5.4 ПРОГНОЗ СТАНУ ЗДОРОВ'Я (_build_forecast_outlook)
+────────────────────────────────────
+Метод: _build_forecast_outlook(analysis, forecasts, profile_effect, profile) -> Dict
+
+Розраховується комплексний об'єкт прогнозу:
+
+  A. ЗДОРОВ'Я (health):
+     score = readiness_score - (profile_risk_index * 0.55)
+     Коригувань:
+       - HR trend 'up': -8 (зниження)
+       - HR trend 'down': +5 (підвищення)
+       - Load 'up' + change% > 8: -7 (зниження)
+       - Load 'down' + change% ≤ 0: +4 (підвищення)
+     
+     status:
+       - score ≥ 55: 'improving' (поліпшується)
+       - score ≥ 35: 'stable' (стабільно)
+       - score < 35: 'worsening' (погіршується)
+
+  B. ТРЕНУВАННЯ (training):
+     load_change_percent: ((expected_avg - current) / current) * 100
+     Обмежено [-95%, 250%] для реалістичності
+     
+     status:
+       - change ≥ 12%: 'intensifying' (нарощування)
+       - change ≤ -12%: 'deloading' (розгрузка)
+       - else: 'stable'
+     
+     overload_risk = (risk_index * 0.65) + max(0, change% - 5) * 1.8
+     - HR 'up' + load 'up': +18 (додаток)
+     - readiness: -score * 0.3 (знижує ризик)
+     Обмежено [0, 100]
+     
+     overload_level:
+       - risk ≥ 65: 'high'
+       - risk ≥ 30: 'medium'
+       - else: 'low'
+
+  C. КАРДІО (cardio):
+     predicted_avg_hr = current_avg_hr * (1 + change% * 0.0035)
+     
+     status:
+       - change_bpm ≥ 3: 'up' (зростання ЧСС)
+       - change_bpm ≤ -3: 'down' (спадання ЧСС)
+       - else: 'stable'
+
+  D. КАЛОРІЇ (calories):
+     multiplier = 1.0 + (load_change% / 100.0) * 0.8
+     Обмежено [0.65, 1.45]
+     predicted_calories = current_calories * multiplier
+
+  E. ВАГ/ВИЩЕННЯ (weight_projection):
+     На основі прогнозної різниці калорій:
+     weight_change = (delta_kcal * days) / 7700
+     
+     status:
+       - change ≥ 0.15 кг: 'gain'
+       - change ≤ -0.15 кг: 'loss'
+       - else: 'stable'
+
+  F. ХАРЧУВАННЯ (nutrition):
+     Рекомендації щодо регулювання прийому їжі:
+     - weight 'gain' + high overload: 'reduce'
+     - weight 'loss' + intensifying: 'increase'
+     - else: 'maintain'
+
+  G. НАСТУПНІ КРОКИ (next_steps):
+     actions: ['prioritize_recovery', 'avoid_aggressive_progression', ...]
+
+Повернення: об'єкт з 7 ключами (health, training, cardio, calories, 
+             weight_projection, nutrition, next_steps)
+
+
+6. API ENDPOINT: POST /api/forecast
+================================================================================
+
+Запит:
+  POST /api/forecast
+  Content-Type: application/json
+  {
+    "model": "linear" | "random_forest" | "gradient_boost",
+    "days": 7  (кількість днів для прогнозу)
+  }
+
+Обробка:
+  1. _require_auth() → перевіримо користувача
+  2. _ensure_user_state_with_data() → завантажимо дані
+  3. forecaster.train(df, model_type) → навчаємо модель
+  4. forecaster.predict_next_load(df) → прогноз на 1 сесію
+  5. forecaster.predict_next_n_days(df, days) → прогноз на N днів
+  6. _build_profile_effect(profile) → розраховуємо профільний ефект
+  7. Коригуємо передбачений навантаження:
+     predicted_load *= profile_effect['forecast_factor']
+  8. _build_forecast_outlook() → комплексний прогноз стану
+  9. storage.save_forecast() → зберігаємо результати в БД
+
+Відповідь (200 OK):
+  {
+    "success": true,
+    "next_load": {
+      "predicted_load": 1250.5,
+      "load_category": "High"
+    },
+    "forecasts": [
+      {"day": 1, "predicted_load": 1250.5, "load_category": "High"},
+      ...
+      {"day": 7, "predicted_load": 950.0, "load_category": "Low"}
+    ],
+    "model": {
+      "model_type": "linear",
+      "r_squared": 0.73,
+      "features": ["avg_hr", "max_hr", "avg_duration", "avg_steps", "avg_calories", "day_of_week"],
+      "status": "trained"
+    },
+    "r_squared": 0.73,
+    "profile_effect": {
+      "forecast_factor": 0.95,
+      "recovery_day_delta": 1,
+      "risk_flags": ["elevated_bmi"],
+      "has_profile_data": true,
+      "profile_risk_index": 28
+    },
+    "outlook": {
+      "health": {
+        "status": "stable",
+        "score": 62,
+        "readiness_score": 68.5,
+        "profile_risk_index": 28,
+        "heart_rate_trend": "stable"
+      },
+      "training": {
+        "status": "intensifying",
+        "current_load": 1100.0,
+        "expected_avg_load": 1250.5,
+        "change_percent": 13.7,
+        "forecast_trend": "up",
+        "overload_risk": 35,
+        "overload_level": "medium"
+      },
+      "cardio": {
+        "status": "up",
+        "predicted_avg_hr": 152.3,
+        "change_bpm": 4.8
+      },
+      "calories": {
+        "predicted_session_calories": 580.0,
+        "change_percent": 8.9
+      },
+      "weight_projection": {
+        "current_weight_kg": 75.5,
+        "status": "stable",
+        "expected_change_kg": 0.05,
+        "horizon_days": 7,
+        "assumption": "intake_constant"
+      },
+      "nutrition": {
+        "meal_adjustment": "maintain",
+        "actions": ["keep_balanced_intake"]
+      },
+      "next_steps": ["progress_gradually", "maintain_consistency"]
+    }
+  }
+
+
+7. API ENDPOINT: GET /api/recommendations
+================================================================================
+
+Запит:
+  GET /api/recommendations
+
+Обробка:
+  1. _require_auth() → перевірка
+  2. _ensure_user_state_with_data() → завантаження
+  3. TrainingAnalyzer.get_full_analysis() → аналіз даних
+  4. RecommendationEngine.get_all_recommendations(df, analysis) → рекомендації:
+     - recovery: список рекомендацій відновлення
+     - intensity: список рекомендацій інтенсивності
+     - volume: список рекомендацій обсягу
+  5. _build_profile_effect() → розрахунок профільного ефекту
+  6. _build_profile_recommendations() → рекомендації за профілем
+  7. LoadForecaster.predict_recovery_days() → базовий прогноз днів
+  8. recovery_days += profile_effect['recovery_day_delta']
+  9. _build_personal_recommendations() → персональні поради
+  10. Об'єднання всіх рекомендацій
+
+Відповідь (200 OK):
+  {
+    "success": true,
+    "recovery": [
+      "Your training load appears balanced. Keep consistent effort!",
+      "BMI indicates higher risk. Prioritize moderate intensity...",
+      ...
+    ],
+    "intensity": [
+      "Your intensity distribution is well-balanced...",
+      ...
+    ],
+    "volume": [
+      "Excellent! You're maintaining 60+ minutes of daily activity.",
+      ...
+    ],
+    "personal": [
+      "Your readiness is low (42%). Keep low-intensity, prioritize sleep.",
+      "Your high-intensity share is elevated. Add easy sessions.",
+      "Recovery demand is elevated. Plan at least one full recovery day.",
+      ...
+    ],
+    "recovery_days": 2,
+    "profile_effect": {
+      "forecast_factor": 0.95,
+      "recovery_day_delta": 1,
+      "risk_flags": ["elevated_bmi"],
+      "has_profile_data": true,
+      "profile_risk_index": 28
+    }
+  }
+
+
+8. API ENDPOINT: POST /api/support-chat
+================================================================================
+
+Призначення: AI-подібна підтримка на основі контексту користувача
+
+Запит:
+  POST /api/support-chat
+  {
+    "message": "How is my recovery today?",
+    "lang": "en" | "uk"  (мова)
+  }
+
+Обробка:
+  1. _require_auth() → перевірка
+  2. _ensure_user_state_with_data() → завантаження
+  3. TrainingAnalyzer.get_full_analysis() → аналіз
+  4. _build_profile_effect() → профіль
+  5. RecommendationEngine.get_all_recommendations() → рекомендації
+  6. _build_support_reply(message, lang, analysis, profile_effect, recommendations)
+
+Функція _build_support_reply:
+────────────────────────────────────
+
+Витягуємо контекст:
+  readiness = analysis['recovery']['readiness_score']
+  avg_hr = analysis['heart_rate']['avg']
+  load = analysis['training_load']
+  profile_delta = profile_effect['recovery_day_delta']
+  risk_flags = profile_effect['risk_flags']
+
+Витягуємо рекомендації (першу-другу):
+  intensity_recs = recommendations['intensity'][:2]
+  recovery_recs = recommendations['recovery'][:2]
+  volume_recs = recommendations['volume'][:2]
+
+Розпізнавання наміру повідомлення (ключові слова):
+
+  a) Відновлення (recovery, rest, sleep):
+     Повертаємо:
+     - Статус: 'high'|'medium'|'low' на основі readiness
+     - Рекомендацію з recovery_recs
+     - Профільні поправки (+recovery_days)
+
+  b) Прогноз/навантаження (forecast, load, intensity, workout):
+     Повертаємо:
+     - Поточний контекст (load, avg_hr, profile_factor)
+     - Рекомендацію з intensity_recs
+
+  c) План на 3 дні (plan, week, 3 day):
+     Повертаємо:
+     - День 1: recovery рекомендація
+     - День 2: intensity рекомендація
+     - День 3: volume рекомендація
+
+  d) Загальне (інші запити):
+     Повертаємо:
+     - Загальне резюме (readiness%, load, avg_hr, risk_flags)
+     - Запрошення до більш специфічних запитів
+
+ЛОКАЛІЗАЦІЯ (мова uk/en):
+  - Всі рекомендації локалізуються функцією _localize_recommendation_text()
+  - Функція має точні картування для 12+ фраз
+  - Регулярні вирази для динамічного вмісту
+  - Нормалізація апострофів (You're → You are)
+
+Відповідь (200 OK):
+  {
+    "success": true,
+    "reply": "Recovery status: high (readiness 75%). Profile adds +1 recovery day(s).\nBest next step: Your training load appears balanced...",
+    "suggestions": [
+      "How is my recovery status today?",
+      "What load should I target in the next workout?",
+      "Give me a short plan for the next 3 days."
+    ]
+  }
+
+Локалізовані відповіді (українська):
+  Якщо lang='uk':
+    - Статус відновлення: замість "high" → "високий"
+    - Повідомлення локалізується через _localize_recommendation_text()
+    - Рекомендації подаються українською
+    - suggestions повертаються українськими
+
+  Приклад:
+    "Стан відновлення: високий (readiness 75%). Профіль додає +1 дн.\nОптимальний крок: Ваше тренувальне навантаження..."
+
+
+9. АЛГОРИТМІЧНА АРХІТЕКТУРА (FLOWCHART)
+================================================================================
+
+ПРОГНОЗ:
+
+   POST /api/forecast
+        ↓
+   ┌────────────────────┐
+   │ Перевірка юзера    │ → 401 Unauthorized
+   └────────────────────┘
+        ↓
+   ┌────────────────────┐
+   │ Завантаження даних │ → 400 No data
+   └────────────────────┘
+        ↓
+   ┌────────────────────────────────┐
+   │ forecaster.train(df, model)    │
+   │ - prepare_features(df)         │
+   │ - ScalerFit & Transform        │
+   │ - Model.fit(X_scaled, y)       │
+   │ - Calculate R²                 │
+   └────────────────────────────────┘
+        ↓
+   ┌────────────────────────────┐
+   │ predict_next_load(df)      │
+   │ predict_next_n_days(df, 7) │
+   └────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────┐
+   │ _build_profile_effect(profile)   │
+   │ - BMI, BP, HR, HRV аналіз       │
+   │ - risk_index розрахунок         │
+   │ - forecast_factor               │
+   └──────────────────────────────────┘
+        ↓
+   ┌────────────────────────────────┐
+   │ Застосуємо профільний ефект    │
+   │ predicted *= factor            │
+   └────────────────────────────────┘
+        ↓
+   ┌───────────────────────────────────┐
+   │ _build_forecast_outlook()         │
+   │ - health_score & status           │
+   │ - training status & overload_risk │
+   │ - cardio trend                    │
+   │ - calories projection             │
+   │ - weight change estimate          │
+   │ - nutrition actions               │
+   │ - next_steps                      │
+   └───────────────────────────────────┘
+        ↓
+   ┌────────────────────────────┐
+   │ storage.save_forecast()    │
+   │ _log_activity()            │
+   └────────────────────────────┘
+        ↓
+   Return JSON 200 OK
+
+
+РЕКОМЕНДАЦІЇ:
+
+   GET /api/recommendations
+        ↓
+   [Валідація користувача]
+        ↓
+   [Завантаження даних]
+        ↓
+   ┌─────────────────────────────────────────┐
+   │ TrainingAnalyzer.get_full_analysis(df) │
+   │ - Витяг всіх метрик                    │
+   │ - Trends & Recovery analysis           │
+   └─────────────────────────────────────────┘
+        ↓
+   ┌────────────────────────────────────────┐
+   │ RecommendationEngine.get_all_recs()    │
+   │ - get_recovery_recs()                  │
+   │ - get_intensity_recs()                 │
+   │ - get_volume_recs()                    │
+   └────────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ _build_profile_effect()              │
+   │ _build_profile_recommendations()     │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ LoadForecaster.predict_recovery_days()
+   │ recovery_days += profile_effect[..]  │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ _build_personal_recommendations()    │
+   │ - readiness, intensity, HR trends    │
+   │ - weight/nutrition advisories        │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ Об'єднання & Дедупліація             │
+   │ recovery + profile_recs + personal  │
+   └──────────────────────────────────────┘
+        ↓
+   Return JSON 200 OK
+
+
+AI SUPPORT CHAT:
+
+   POST /api/support-chat {message, lang}
+        ↓
+   [Валідація користувача]
+        ↓
+   [Завантаження даних & аналіз]
+        ↓
+   ┌──────────────────────────────────────┐
+   │ Витягування контексту:               │
+   │ - readiness, avg_hr, load            │
+   │ - risk_flags, profile_factor         │
+   │ - recommendations (recovery/intens)  │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ Розпізнавання наміру:                │
+   │ - Ключові слова в message            │
+   │ - Генерація контекстної відповіді    │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ _localize_recommendation_text()      │
+   │ - Точне картування для uk            │
+   │ - Нормалізація апострофів            │
+   │ - Регулярні вирази для динаміки      │
+   └──────────────────────────────────────┘
+        ↓
+   ┌──────────────────────────────────────┐
+   │ Генерація suggestions (_support_     │
+   │ fallback_suggestions)                │
+   └──────────────────────────────────────┘
+        ↓
+   Return JSON {reply, suggestions}
+
+
+10. ПРИКЛАД ПОВНОГО ПОТОКУ
+================================================================================
+
+СЦЕНАРІЙ: Користувач завантажив 30 днів тренування, генерує прогноз
+
+Крок 1: Навчання моделі
+  ├─ Беремо 30 днів даних
+  ├─ prepare_features → 6 ознак (avg_hr, max_hr, duration, steps, calories, day_of_week)
+  ├─ LinearRegression.fit(X_scaled, y)
+  └─ R² = 0.73 (хорошо)
+
+Крок 2: Прогноз на 1 сесію
+  ├─ Беремо останній рядок
+  ├─ predict → predicted_load = 1250 (High)
+  └─ Результат: {'predicted_load': 1250, 'load_category': 'High'}
+
+Крок 3: Прогноз на 7 днів
+  ├─ День 1: 1250 (High) - avg_hr * 0.95 = slightly lower HR for next day
+  ├─ День 2: 1185 (Medium)
+  ├─ День 3: 1126 (Medium)
+  ├─ День 4: 1070 (Medium)
+  ├─ День 5: 1017 (Medium)
+  ├─ День 6: 966 (Low)
+  └─ День 7: 918 (Low)
+
+Крок 4: Профільний ефект
+  ├─ Користувач: BMI=26 (надлишкова вага), BP=138/85 (підвищена)
+  ├─ risk_index = 28 (помірний ризик)
+  ├─ forecast_factor = 0.95 (зменшуємо 5% через ризик)
+  └─ recovery_day_delta = +1
+
+Крок 5: Коригування прогнозу
+  ├─ predicted_load *= 0.95 = 1250 * 0.95 = 1187.5
+  └─ Результат: навантаження коригується для користувача
+
+Крок 6: Прогноз стану
+  ├─ Health score = 65 (improving) - на основі readiness & risk
+  ├─ Training status: intensifying (+13.7% change)
+  ├─ Overload risk: 35 (medium) - помірний ризик перевантаження
+  ├─ Cardio: stable (+2.1 bpm) - серцево-судинна система в нормі
+  ├─ Weight projection: stable (+0.05 kg за 7 днів)
+  └─ Next steps: ['progress_gradually', 'maintain_consistency']
+
+Крок 7: Рекомендації
+  ├─ Recovery: "Your training load appears balanced. Keep up!"
+  ├─ Intensity: "Your intensity well-balanced. Excellent variety!"
+  ├─ Volume: "Excellent! 60+ minutes of daily activity"
+  ├─ Personal:
+  │  ├─ "Complete profile to unlock better recommendations"
+  │  └─ "Your high-intensity share elevated. Add easy sessions."
+  └─ Recovery days: 2 (базова 1 + профіль +1)
+
+Крок 8: AI-підтримка
+  ├─ Користувач: "How is my recovery today?"
+  ├─ Система:
+  │  ├─ Витягує readiness = 68%
+  │  ├─ Витягує risk_flags = ['elevated_bmi']
+  │  ├─ Витягує recovery_recs[0]
+  │  └─ Генерує: "Recovery high (68%). Profile +1 day. Best step: ..."
+  └─ Suggestions для наступних запитів
+
+Крок 9: Зберігання
+  ├─ storage.save_forecast(1187.5, 'High', 'linear')
+  ├─ _log_activity('forecast_generated', ...)
+  └─ Результат записано в БД
+
+
+11. ТЕСТУВАННЯ ЯКОСТІ МОДЕЛІ
+================================================================================
+
+Метрика: R² (коефіцієнт детермінації)
+
+  R² = 1 - (SS_res / SS_tot)
+  
+  де:
+    SS_res = сума квадратів залишків (помилок)
+    SS_tot = сума квадратів відхилень від середнього
+
+Інтерпретація:
+  R² = 1.0:  Модель ідеально передбачає (рідко)
+  R² = 0.8+: Дуже добре (90%+ вариації пояснено)
+  R² = 0.6+: Добре (60%+ вариації пояснено)
+  R² = 0.4+: Задовільно (40%+ вариації пояснено)
+  R² < 0.3:  Слабо (моделі бракує інформації)
+
+Для LoadMind Analytics:
+  - Звичайно R² = 0.65-0.80 (хорошо для тренувальних даних)
+  - На малих датасетах (< 10 днів) R² може бути хаотичним
+  - Рекомендація: будувати прогноз з 7+ днів історії
+
+Поліпшення R²:
+  1. Більше даних (7+ днів)
+  2. Кращі ознаки (включити weather, sleep, stress)
+  3. Складніші моделі (Random Forest, Gradient Boost)
+  4. Feature engineering (лаги, moving averages)
+
+
+12. ВИСНОВОК
+================================================================================
+
+Система AI-прогнозу та рекомендацій в LoadMind Analytics:
+
+✓ Багатомодельне машинне навчання (Linear, RF, GB)
+✓ Профільна адаптація з урахуванням ризиків
+✓ Комплексні прогнози стану здоров'я (7 метрик)
+✓ Персональні рекомендації на основі трендів
+✓ AI-подібна підтримка через контекстний чат
+✓ Повна локалізація (англійська/українська)
+✓ Обробка помилок та валідація на всіх рівнях
+✓ Аудит усіх операцій через activity_logs
+
+Архітектура гарантує:
+- Точність прогнозів через дані користувача
+- Персоналізація через профільні дані
+- Масштабованість через модульний дизайн
+- Надійність через error handling
+
+================================================================================
+EOF

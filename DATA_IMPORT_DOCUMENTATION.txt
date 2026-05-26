@@ -1,0 +1,756 @@
+================================================================================
+ДОКУМЕНТАЦІЯ: ІМПОРТ ТА ОБРОБКА ДАНИХ КОРИСТУВАЧА
+LoadMind Analytics - Backend Architecture
+================================================================================
+
+1. ЗАГАЛЬНИЙ ОГЛЯД
+================================================================================
+Система імпорту даних обробляє завантажені файли тренування (CSV, XLSX, JSON) 
+через послідовний конвеєр валідації, очищення та збереження. Кожен крок прив'язан 
+до конкретного користувача через механізм сесій.
+
+
+2. API ENDPOINT: POST /api/upload
+================================================================================
+
+Призначення: Завантаження та первинна обробка файлу тренувань
+
+Вхідні дані:
+  - multipart/form-data з полем 'file'
+  - підтримуючи формати: CSV, XLSX, JSON, XLS
+
+Процес обробки:
+
+  2.1 ПЕРЕВІРКА АВТЕНТИФІКАЦІЇ
+  ────────────────────────────────────
+  user_id, error_response = _require_auth()
+  - Витягує user_id з Flask session
+  - Перевіряє наявність користувача в БД
+  - Перевіряє статус is_active (не заблокований)
+  - Повертає 401 Unauthorized, якщо автентифікація не пройдена
+
+  2.2 ВАЛІДАЦІЯ ФАЙЛУ
+  ────────────────────────────────────
+  if 'file' not in request.files:
+      return {'error': 'No file provided'}, 400
+  
+  if not allowed_file(file.filename):
+      return {'error': 'Unsupported format'}, 400
+  
+  - Перевіряє наявність файлу
+  - Перевіряє розширення (csv, xlsx, json, xls)
+  
+  2.3 ІМПОРТ ДАНИХ
+  ────────────────────────────────────
+  df, message = DataImporter.import_from_uploaded_file(file)
+  - Динамичний вибір парсера за розширенням
+  - Повертає Pandas DataFrame + повідомлення
+  - На помилку викидає ValueError
+
+  2.4 ВАЛІДАЦІЯ СТРУКТУРИ
+  ────────────────────────────────────
+  is_valid, missing_fields = DataProcessor.validate_structure(df)
+  - Перевіряє наявність обов'язкових полів:
+    * date
+    * heart_rate
+    * duration
+    * intensity
+    * activity_type
+  - Порівнювання case-insensitive (lowercase)
+  - На помилку повертає 400 з переліком пропусків
+
+  2.5 ОЧИЩЕННЯ ДАНИХ (PIPELINE)
+  ────────────────────────────────────
+  df_cleaned = DataProcessor.clean_data(df)
+  Послідовність кроків:
+    1. normalize_columns() - приведення імен до lowercase
+    2. convert_date_format() - конвертація в datetime
+    3. remove_duplicates() - видалення дублікатів
+    4. handle_missing_values(strategy='mean') - заповнення пропусків
+    5. remove_anomalies() - видалення аномалій
+
+  2.6 ЗБЕРЕЖЕННЯ В ПАМ'ЯТІ СЕСІЇ
+  ────────────────────────────────────
+  user_state = _get_user_state(user_id)
+  user_state['df'] = df_cleaned
+  user_state['analysis'] = None
+  user_state['forecast'] = None
+  - Збереження в глобальному dict user_session_data[user_id]
+  - Очищення попередніх аналізів для актуальності
+
+  2.7 ЗБЕРЕЖЕННЯ В БД (storage.save_training_data)
+  ────────────────────────────────────
+  storage.save_training_data(df_cleaned, user_id=user_id)
+  - Вставка кожного рядка DataFrame в таблицю training_data
+  - Конвертація типів Pandas/NumPy → Native Python types
+  - Обробка NULL значень і Timestamp
+  - Коммін змін (COMMIT)
+
+  2.8 ЛОГУВАННЯ ІМПОРТУ
+  ────────────────────────────────────
+  storage.save_import_history(file.filename, file.content_length, 
+                              len(df_cleaned), user_id=user_id)
+  _log_activity('data_upload', target_user_id=user_id, 
+                details={'file': file.filename, 'records': len(df_cleaned)})
+  - Запис факту імпорту в import_history таблицю
+  - Запис активності для аудиту в activity_logs таблицю
+
+  2.9 ПОВЕРТАННЯ ВІДПОВІДІ
+  ────────────────────────────────────
+  return jsonify({
+      'success': True,
+      'message': f'Successfully loaded {len(df_cleaned)} records',
+      'records': len(df_cleaned),
+      'columns': list(df_cleaned.columns),
+      'preview': df_cleaned.head(5).to_dict('records'),
+      'data': df_cleaned.to_dict('records')
+  })
+  - JSON з підтвердженням, статистикою та прев'ю даних
+
+
+3. МОДУЛЬ DataImporter (modules/data_import.py)
+================================================================================
+
+Клас: DataImporter
+Призначення: Читання даних із різних форматів
+
+Метод: import_from_uploaded_file(uploaded_file)
+─────────────────────────────────────────────────
+Параметри:
+  uploaded_file: File-like object (werkzeug.datastructures.FileStorage)
+
+Процес:
+  1. Витягування розширення файлу з filename
+  2. Перевірка підтримуваного формату
+  3. Вибір парсера за розширенням:
+     - CSV → pd.read_csv()
+     - XLSX/XLS → pd.read_excel()
+     - JSON → pd.read_json()
+  4. Повернення (DataFrame, message)
+  5. На помилку викидає ValueError
+
+Підтримувані формати:
+  - CSV (Comma-Separated Values)
+  - XLSX (Excel 2007+)
+  - XLS (Excel 1997-2003)
+  - JSON (JSON array)
+
+Приклад:
+  >>> with open('data.csv') as f:
+  ...     df, msg = DataImporter.import_from_uploaded_file(f)
+  ...     print(msg)  # "Successfully loaded 150 records"
+
+
+4. МОДУЛЬ DataProcessor (modules/data_processing.py)
+================================================================================
+
+Клас: DataProcessor
+Призначення: Валідація, очищення та попередня обробка даних
+
+4.1 ВАЛІДАЦІЯ СТРУКТУРИ
+────────────────────────────────────
+Метод: validate_structure(df: pd.DataFrame)
+Повертає: (is_valid: bool, missing_fields: List[str])
+
+Алгоритм:
+  1. Нормалізація імен колон до lowercase
+  2. Порівнювання з REQUIRED_FIELDS з config.py
+  3. Накопичення пропусків
+  4. Повернення True/False + список пропусків
+
+Обов'язкові поля (REQUIRED_FIELDS):
+  - date           (дата тренування)
+  - heart_rate     (серцевий ритм)
+  - duration       (тривалість)
+  - intensity      (інтенсивність)
+  - activity_type  (тип активності)
+
+4.2 НОРМАЛІЗАЦІЯ КОЛОН
+────────────────────────────────────
+Метод: normalize_columns(df)
+Дія: Приведення всіх імен колон до lowercase і видалення пробілів
+
+Приклад:
+  До:   ['Heart Rate', 'Дата  ', 'DURATION']
+  Після: ['heart rate', 'дата', 'duration']
+
+4.3 ОБРОБКА ДАТ
+────────────────────────────────────
+Метод: convert_date_format(df, date_column='date')
+Дія: Конвертація рядків/чисел у datetime об'єкти
+
+Формати, що розпізнаються:
+  - 2024-04-15
+  - 15/04/2024
+  - 2024-04-15 10:30:00
+  - Unix timestamp
+
+4.4 ВИДАЛЕННЯ ДУБЛІКАТІВ
+────────────────────────────────────
+Метод: remove_duplicates(df, subset=None)
+Дія: Видалення повністю однакових рядків
+
+Параметри:
+  subset: Список колон для порівнювання (None = усі колони)
+
+Повертає:
+  DataFrame без дублікатів + інформація про видалених
+
+4.5 ОБРОБКА ПРОПУСКІВ
+────────────────────────────────────
+Метод: handle_missing_values(df, strategy='mean')
+Дія: Заповнення NULL значень залежно від стратегії
+
+Стратегії:
+  'drop'        → Видалення рядків з пропусками
+  'mean'        → Заповнення середнім значенням (за замовчуванням)
+  'median'      → Заповнення медіаною
+  'forward_fill' → Поширення попереднього значення
+
+Застосовується тільки до числових колон (select_dtypes(include=[np.number]))
+
+4.6 ВИДАЛЕННЯ АНОМАЛІЙ
+────────────────────────────────────
+Метод: remove_anomalies(df)
+Дія: Фільтрація значень поза допусками
+
+Поля та межі (ANOMALY_THRESHOLDS):
+
+  heart_rate:
+    - Мінімум: 40 уд/хв  (людина в спокої)
+    - Максимум: 220 уд/хв (максимальна ЧСС для молоді)
+    Видалення: ЧСС < 40 або > 220
+
+  duration:
+    - Мінімум: 0 хв
+    - Максимум: 180 хв (3 години)
+    Видалення: Тренування > 3 годин
+
+  calories:
+    - Мінімум: 0
+    - Максимум: 5000
+    Видалення: Витрати калорій > 5000
+
+  steps:
+    - Мінімум: 0
+    - Максимум: 50000
+    Видалення: > 50 000 кроків за тренування
+
+4.7 ОТРИМАННЯ СТАТИСТИКИ
+────────────────────────────────────
+Метод: get_data_statistics(df)
+Повертає: Dictionary з основними статистичними метриками
+
+Структура:
+  {
+    'total_records': int,
+    'total_columns': int,
+    'missing_values': {column_name: count, ...},
+    'date_range': {'start': date, 'end': date},
+    'numeric_summary': {...}  # describe() результат
+  }
+
+4.8 ПОВНИЙ КОНВЕЄР ОЧИЩЕННЯ
+────────────────────────────────────
+Метод: clean_data(df, remove_duplicates_flag=True, 
+                   handle_missing='mean', remove_anomalies_flag=True)
+
+Послідовність кроків:
+  1. normalize_columns(df)
+  2. convert_date_format(df)
+  3. remove_duplicates(df) [якщо remove_duplicates_flag=True]
+  4. handle_missing_values(df, strategy=handle_missing)
+  5. remove_anomalies(df) [якщо remove_anomalies_flag=True]
+  6. Повернення очищеного DataFrame
+
+Повна конвертація типів проводиться у storage.save_training_data()
+
+
+5. ЗБЕРІГАННЯ В БД (modules/storage.py)
+================================================================================
+
+Метод: DataStorage.save_training_data(df, user_id)
+Призначення: Вставка очищених даних у таблицю training_data
+
+Таблиця: training_data
+Колони:
+  - id (INTEGER PRIMARY KEY)
+  - user_id (FOREIGN KEY)
+  - date (TEXT ISO format)
+  - workout_name (TEXT)
+  - activity_type (TEXT)
+  - heart_rate (REAL)
+  - duration (REAL)
+  - steps (INTEGER)
+  - distance (REAL)
+  - calories (REAL)
+  - intensity (TEXT)
+  - source (TEXT)
+  - notes (TEXT)
+
+5.1 КОНВЕРТАЦІЯ ТИПІВ
+────────────────────────────────────
+Допоміжна функція _to_native() обробляє:
+  - pd.Timestamp → ISO format string (2024-04-15T10:30:00)
+  - pd.NaT, NaN, None → None (SQL NULL)
+  - np.int64, np.float64 → int, float
+  - np.bool_ → bool
+  - Інші numpy типи → .item()
+
+Це необхідне, оскільки SQLite не розуміє типи Pandas напряму.
+
+5.2 ВСТАВКА РЯДКІВ
+────────────────────────────────────
+Для кожного рядка DataFrame:
+  1. Витягування значень
+  2. Конвертація типів через _to_native()
+  3. Виконання INSERT запиту
+  4. Збільшення лічильника успішних вставок
+  5. На помилку: логування та продовження
+
+5.3 ФІКСАЦІЯ ЗМІН
+────────────────────────────────────
+  conn.commit()  # Фіксація всіх INSERT запитів
+  conn.close()   # Закриття з'єднання
+
+5.4 ПОВЕРНЕНЕ ЗНАЧЕННЯ
+────────────────────────────────────
+Метод повертає: int (кількість успішно вставлених записів)
+
+Приклад:
+  records_count = storage.save_training_data(df_cleaned, user_id=42)
+  # records_count = 150 (успішно вставлено 150 записів)
+
+
+6. ЛОГУВАННЯ ІМПОРТІВ
+================================================================================
+
+6.1 ІСТОРІЯ ІМПОРТІВ (import_history)
+────────────────────────────────────
+Метод: DataStorage.save_import_history(filename, file_size, record_count, user_id)
+
+Таблиця: import_history
+Колони:
+  - id
+  - user_id
+  - filename (VARCHAR)
+  - file_size (INTEGER, bytes)
+  - record_count (INTEGER)
+  - imported_at (TIMESTAMP DEFAULT NOW)
+
+Дані зберігаються для:
+  - Відстеження історії завантажень користувача
+  - Аналізу обсягів даних
+  - Аудиту та відновлення
+
+6.2 ЛОГУВАННЯ АКТИВНОСТІ (activity_logs)
+────────────────────────────────────
+Метод: _log_activity(action, target_user_id, details, actor_user_id)
+
+Таблиця: activity_logs
+Колони:
+  - id
+  - actor_user_id (хто виконав дію)
+  - target_user_id (на кого дія спрямована)
+  - action (VARCHAR, наприклад 'data_upload')
+  - details (JSON-подібний рядок)
+  - created_at (TIMESTAMP DEFAULT NOW)
+
+Приклад запису:
+  action: 'data_upload'
+  details: {'file': 'workout_data.csv', 'records': 150}
+  actor_user_id: 42
+  target_user_id: 42
+  created_at: 2024-04-15 10:30:00
+
+Призначення:
+  - Аудит дій користувачів
+  - Безпека та слідування
+  - Відновлення історії змін
+
+
+7. АРХІТЕКТУРА ПОТОКУ (ДІАГРАМА)
+================================================================================
+
+   POST /api/upload (файл)
+          ↓
+   ┌──────────────────────────────┐
+   │ 1. ПЕРЕВІРКА АВТЕНТИФІКАЦІЇ  │
+   │    _require_auth()           │
+   │    - Витягування user_id     │
+   │    - Валідація в БД          │
+   │    - Перевірка is_active     │
+   └──────────────────────────────┘
+          ↓
+   [401 Unauthorized?] → RETURN ERROR
+          ↓
+   ┌──────────────────────────────┐
+   │ 2. ВАЛІДАЦІЯ ФАЙЛУ          │
+   │    - Наявність файлу         │
+   │    - Розширення (.csv/.xlsx) │
+   └──────────────────────────────┘
+          ↓
+   [400 Bad Request?] → RETURN ERROR
+          ↓
+   ┌──────────────────────────────┐
+   │ 3. ІМПОРТ ДАНИХ              │
+   │    DataImporter              │
+   │    .import_from_uploaded_file()
+   │    → Читання в DataFrame     │
+   └──────────────────────────────┘
+          ↓
+   [ValueError?] → RETURN 500 ERROR
+          ↓
+   ┌──────────────────────────────┐
+   │ 4. ВАЛІДАЦІЯ СТРУКТУРИ       │
+   │    DataProcessor             │
+   │    .validate_structure()     │
+   │    - Перевірка полів         │
+   │    - Накопичення пропусків   │
+   └──────────────────────────────┘
+          ↓
+   [Пропуски?] → RETURN 400 ERROR
+          ↓
+   ┌──────────────────────────────┐
+   │ 5. ОЧИЩЕННЯ ДАНИХ [PIPELINE] │
+   │    DataProcessor             │
+   │    .clean_data()             │
+   │                              │
+   │    5.1 normalize_columns()   │
+   │    5.2 convert_date_format() │
+   │    5.3 remove_duplicates()   │
+   │    5.4 handle_missing_vals() │
+   │    5.5 remove_anomalies()    │
+   │                              │
+   │    → Очищений DataFrame      │
+   └──────────────────────────────┘
+          ↓
+   ┌──────────────────────────────┐
+   │ 6. ЗБЕРЕЖЕННЯ В ПАМ'ЯТІ      │
+   │    user_session_data[user_id]│
+   │    ['df'] = df_cleaned       │
+   └──────────────────────────────┘
+          ↓
+   ┌──────────────────────────────┐
+   │ 7. ЗБЕРЕЖЕННЯ В БД           │
+   │    storage                   │
+   │    .save_training_data()     │
+   │                              │
+   │    Для кожного рядка:        │
+   │    - Конвертація типів       │
+   │    - INSERT в training_data  │
+   │    - Обробка помилок        │
+   │    - COMMIT                  │
+   └──────────────────────────────┘
+          ↓
+   [DB Error?] → RETURN 500 ERROR
+          ↓
+   ┌──────────────────────────────┐
+   │ 8. ЛОГУВАННЯ ІМПОРТУ         │
+   │    storage                   │
+   │    .save_import_history()    │
+   │                              │
+   │    _log_activity()           │
+   │    action='data_upload'      │
+   └──────────────────────────────┘
+          ↓
+   ┌──────────────────────────────┐
+   │ 9. ПОВЕРТАННЯ РЕЗУЛЬТАТУ     │
+   │                              │
+   │    JSON:                     │
+   │    {                         │
+   │      success: true,          │
+   │      message: "Loaded...",   │
+   │      records: <int>,         │
+   │      columns: [<list>],      │
+   │      preview: <5 rows>,      │
+   │      data: <all rows>        │
+   │    }                         │
+   │    Status: 200 OK            │
+   └──────────────────────────────┘
+
+
+8. ОБОВ'ЯЗКОВІ ПОЛЯ (REQUIRED_FIELDS)
+================================================================================
+
+Мінімальний набір колон у файлі:
+
+  1. date
+     - Формат: ISO (2024-04-15) абоLocalized (15/04/2024)
+     - Парсується в datetime автоматично
+     - Отримується з convert_date_format()
+
+  2. heart_rate
+     - Діапазон: 40-220 уд/хв
+     - Тип: числовий (int або float)
+     - На медичні девайси з моніторингом
+
+  3. duration
+     - Діапазон: 0-180 хвилин
+     - Тип: числовий
+     - Тривалість тренування в хвилинах
+
+  4. intensity
+     - Тип: текстовий або числовий
+     - Типові значення: 'low', 'medium', 'high' або 1-10
+     - На управління навантаженням
+
+  5. activity_type
+     - Тип: текстовий
+     - Типові значення: 'run', 'cycling', 'swimming', 'gym', 'yoga', ...
+     - Для категоризації тренувань
+
+Додаткові (опціональні) поля:
+
+  - workout_name    Назва тренування (текст)
+  - steps          Кількість кроків (число)
+  - distance       Дистанція в км (число)
+  - calories       Витрачені калорії (число)
+  - source         Джерело даних (текст, наприклад 'Garmin', 'Apple Watch')
+  - notes          Примітки користувача (текст)
+
+
+9. АНОМАЛІЇ, ЩО ВИДАЛЯЮТЬСЯ (ANOMALY_THRESHOLDS)
+================================================================================
+
+Поле: heart_rate
+  Мінімум: 40 уд/хв    (нижня межа нормальної ЧСС в спокої)
+  Максимум: 220 уд/хв  (максимальна теоретична ЧСС)
+  Причина: ЧСС < 40 - мертва людина, > 220 - фізично неможливо
+  Видалення: Рядки, де heart_rate поза діапазоном
+
+Поле: duration
+  Мінімум: 0 хв        (тренування мати чатимати тривалість)
+  Максимум: 180 хв     (3 години, розумна межа для одного тренування)
+  Причина: Тренування > 3 годин - артефакт даних або неправильна запис
+  Видалення: Рядки, де duration > 180
+
+Поле: calories
+  Мінімум: 0
+  Максимум: 5000       (розумна межа витрат за одне тренування)
+  Причина: 5000+ калорій за одне тренування - помилка/артефакт
+  Видалення: Рядки, де calories > 5000
+
+Поле: steps
+  Мінімум: 0
+  Максимум: 50000      (~40 км ходьби, практично неможливо за день)
+  Причина: Девайс помилково записав 50000+ кроків
+  Видалення: Рядки, де steps > 50000
+
+Наслідки видалення аномалій:
+  ✓ Підвищує точність аналізу
+  ✓ Забезпечує надійність моделей прогнозування
+  ✗ Втрачаються екстремальні дані (але вони, ймовірно, помилки)
+
+
+10. ПРИКЛАД ПОВНОГО ПОТОКУ
+================================================================================
+
+Сценарій: Користувач завантажує файл 'workout_march.csv'
+
+Файл содержит:
+  Date,Heart Rate,Duration,Intensity,Activity Type
+  2024-03-01,150,45,high,running
+  2024-03-02,120,60,medium,cycling
+  2024-03-03,999,120,low,gym      ← АНОМАЛІЯ (ЧСС 999)
+  2024-03-04,130,45,high,swimming
+  2024-03-04,130,45,high,swimming ← ДУБЛІКАТ
+
+Крок 1: Автентифікація
+  → session['user_id'] = 42 (OK)
+
+Крок 2: Валідація файлу
+  → .csv файл (OK)
+
+Крок 3: Імпорт
+  → pd.read_csv('workout_march.csv')
+  → 4 рядки завантажені
+
+Крок 4: Валідація структури
+  → Всі 5 полів присутні (OK)
+
+Крок 5: Очищення
+  5.1 normalize_columns()
+      → ['date', 'heart_rate', 'duration', 'intensity', 'activity_type']
+  
+  5.2 convert_date_format()
+      → '2024-03-01' → datetime(2024, 3, 1)
+  
+  5.3 remove_duplicates()
+      → Видаліно 1 дублікат
+      → Залишилось 3 унікальних рядки
+  
+  5.4 handle_missing_values()
+      → Немає пропусків (OK)
+  
+  5.5 remove_anomalies()
+      → ЧСС 999 > 220 (ВИДАЛЕНО)
+      → Залишилось 3 валідних рядки
+
+Крок 6: Збереження в пам'ять
+  → user_session_data[42]['df'] = df_cleaned (3 рядки)
+
+Крок 7: Збереження в БД
+  → INSERT INTO training_data (user_id=42, date='2024-03-01', heart_rate=150, ...)
+  → INSERT INTO training_data (user_id=42, date='2024-03-02', heart_rate=120, ...)
+  → INSERT INTO training_data (user_id=42, date='2024-03-04', heart_rate=130, ...)
+  → COMMIT
+  → Успішно 3 записи
+
+Крок 8: Логування
+  → INSERT INTO import_history (user_id=42, filename='workout_march.csv', 
+                               file_size=156 bytes, record_count=3, ...)
+  → _log_activity('data_upload', target_user_id=42, 
+                  details={'file': 'workout_march.csv', 'records': 3}, ...)
+
+Крок 9: Повертання результату
+  Status: 200 OK
+  JSON:
+  {
+    "success": true,
+    "message": "Successfully loaded 3 records",
+    "records": 3,
+    "columns": ["date", "heart_rate", "duration", "intensity", "activity_type"],
+    "preview": [
+      {"date": "2024-03-01", "heart_rate": 150, "duration": 45, ...},
+      {"date": "2024-03-02", "heart_rate": 120, "duration": 60, ...},
+      {"date": "2024-03-04", "heart_rate": 130, "duration": 45, ...}
+    ],
+    "data": [...]
+  }
+
+
+11. ОБРОБКА ПОМИЛОК
+================================================================================
+
+Помилка: Файл не завантажений
+  HTTP: 400 Bad Request
+  JSON: {"error": "No file provided"}
+
+Помилка: Невідомий формат файлу
+  HTTP: 400 Bad Request
+  JSON: {"error": "Unsupported file format. Allowed: csv, xlsx, json, xls"}
+
+Помилка: Пропущені обов'язкові поля
+  HTTP: 400 Bad Request
+  JSON: {"error": "Missing required fields: heart_rate, duration"}
+
+Помилка: Користувач не автентифікований
+  HTTP: 401 Unauthorized
+  JSON: {"error": "Authentication required"}
+
+Помилка: Помилка при парсингу файлу
+  HTTP: 500 Internal Server Error
+  JSON: {"error": "Error processing file: <message>"}
+
+Помилка: Помилка при збереженні в БД
+  HTTP: 500 Internal Server Error
+  JSON: {"error": "Error processing file: database error"}
+
+
+12. КОДИ РЕЗУЛЬТАТІВ
+================================================================================
+
+Успіх:
+  ✓ 200 OK              Дані успішно завантажені та оброблені
+
+Помилки клієнта:
+  ✗ 400 Bad Request     Невірний формат, пропущені поля
+  ✗ 401 Unauthorized    Користувач не авторизований
+  ✗ 409 Conflict        (у інших ендпоінтах) Користувач вже існує
+
+Помилки сервера:
+  ✗ 500 Server Error    Помилка при парсингу/обробці/збереженні
+
+
+13. ОПТИМІЗАЦІЇ І ПОЯСНЕННЯ
+================================================================================
+
+Чому використовується конвеєр (pipeline) для очищення?
+  → Послідовна обробка гарантує, що кожен крок працює з коректними даними
+  → Видалення дублікатів перед заповненням пропусків запобігає неправильним розрахункам
+  → Видалення аномалій останнім кроком запобігає помилкам попередніх етапів
+
+Чому дані зберігаються і в пам'ять, і в БД?
+  → Пам'ять (user_session_data): Швидкий доступ для поточної сесії
+  → БД (SQLite): Персистентне зберігання для довгострокового доступу та аудиту
+
+Чому конвертуються типи Pandas → Native Python?
+  → SQLite не розуміє numpy.int64, pandas.Timestamp напряму
+  → Конвертація забезпечує сумісність і мінімізує помилки
+  → Timestamp → ISO string для стандартизації
+
+Чому користується REQUIRED_FIELDS і ANOMALY_THRESHOLDS у config.py?
+  → Централізована конфігурація для легшого модифікування
+  → Один файл для всіх параметрів валідації (DRY принцип)
+
+
+14. ЗАПИТИ SQL
+================================================================================
+
+Таблиця training_data:
+CREATE TABLE training_data (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    date TEXT NOT NULL,
+    workout_name TEXT,
+    activity_type TEXT,
+    heart_rate REAL,
+    duration REAL,
+    steps INTEGER,
+    distance REAL,
+    calories REAL,
+    intensity TEXT,
+    source TEXT,
+    notes TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+Таблиця import_history:
+CREATE TABLE import_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    filename VARCHAR(255) NOT NULL,
+    file_size INTEGER,
+    record_count INTEGER,
+    imported_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+Таблиця activity_logs:
+CREATE TABLE activity_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    actor_user_id INTEGER,
+    target_user_id INTEGER,
+    action VARCHAR(50) NOT NULL,
+    details TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (actor_user_id) REFERENCES users(id),
+    FOREIGN KEY (target_user_id) REFERENCES users(id)
+);
+
+
+15. ВИСНОВОК
+================================================================================
+
+Система імпорту даних в LoadMind Analytics реалізує надійний, масштабуваний 
+процес обробки даних тренувань із наступними характеристиками:
+
+✓ Мультиформатна поддержка (CSV, XLSX, JSON)
+✓ Комплексна валідація структури
+✓ Багатоетапний конвеєр очищення
+✓ Видалення аномалій за науковими критеріями
+✓ Безпечне зберігання з привязкою до користувача
+✓ Повна аудитація через логування активності
+✓ Обробка помилок на всіх рівнях
+✓ Конвертація типів для сумісності з БД
+
+Архітектура забезпечує:
+- Цілісність даних через послідовну валідацію
+- Масштабованість через модульний дизайн
+- Безпеку через авторизацію та аудит
+- Надійність через обробку помилок
+
+================================================================================
+EOF

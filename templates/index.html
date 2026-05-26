@@ -1,0 +1,1043 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LoadMind Analytics - Smartwatch Training Intelligence</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@600;700&display=swap" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.0/font/bootstrap-icons.css">
+    <script defer src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body class="theme-dark">
+    <div class="ambient-bg"></div>
+    <div class="noise-layer"></div>
+
+    <!-- Navigation -->
+    <nav class="navbar navbar-expand-lg navbar-dark sticky-top app-nav">
+        <div class="container-fluid">
+            <a class="navbar-brand brandmark" href="#home">
+                <span class="logo-badge" aria-hidden="true"><span class="logo-glyph">LM</span></span>
+                <span class="brand-copy"><strong>LoadMind</strong><small>Analytics</small></span>
+            </a>
+            <span class="live-badge d-none d-md-inline-flex"><span class="pulse-dot"></span>Live Analytics</span>
+            <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+                <span class="navbar-toggler-icon"></span>
+            </button>
+            <div class="collapse navbar-collapse" id="navbarNav">
+                <ul class="navbar-nav me-auto">
+                    <li class="nav-item"><a class="nav-link" data-page="home" href="#">🏠 Головна</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="import" href="#">⌚ Дані з годинника</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="profile" href="#">👤 Профіль</a></li>
+                    <li class="nav-item d-none" id="admin-nav-item"><a class="nav-link" data-page="admin" href="#">🛡️ Адмін</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="analysis" href="#">📈 Аналіз</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="forecast" href="#">🔮 Прогноз</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="recommendations" href="#">💡 Рекомендації</a></li>
+                    <li class="nav-item"><a class="nav-link" data-page="support" href="#">🤖 AI Підтримка</a></li>
+                </ul>
+                <div class="d-flex align-items-center gap-2" id="auth-actions">
+                    <span id="auth-user" class="text-light small"></span>
+                    <button class="btn btn-outline-light btn-sm btn-nav-action d-none" id="logoutBtn" onclick="logoutUser()">Вийти</button>
+                </div>
+                <div class="lang-switch btn-group btn-group-sm ms-2" role="group" aria-label="Language switcher">
+                    <button type="button" class="btn btn-outline-light btn-lang active" data-lang-toggle="uk">UA</button>
+                    <button type="button" class="btn btn-outline-light btn-lang" data-lang-toggle="en">EN</button>
+                </div>
+            </div>
+        </div>
+    </nav>
+
+    <section class="auth-shell" id="auth-shell">
+        <div class="auth-card auth-card--premium">
+            <span class="auth-orbit auth-orbit-a"></span>
+            <span class="auth-orbit auth-orbit-b"></span>
+            <div class="auth-brand">
+                <span class="logo-badge" aria-hidden="true"><span class="logo-glyph">LM</span></span>
+                <div class="auth-brand-copy">
+                    <strong>LoadMind</strong>
+                    <small>Training Intelligence</small>
+                </div>
+            </div>
+            <h2 class="mb-2">Авторизація</h2>
+            <p class="auth-subtitle">Увійдіть, щоб зберігати персональні тренувальні дані у власній базі.</p>
+
+            <ul class="nav nav-pills mb-3" id="authTab" role="tablist">
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link active" id="login-tab" data-bs-toggle="pill" data-bs-target="#login-pane" type="button">Вхід</button>
+                </li>
+                <li class="nav-item" role="presentation">
+                    <button class="nav-link" id="register-tab" data-bs-toggle="pill" data-bs-target="#register-pane" type="button">Реєстрація</button>
+                </li>
+            </ul>
+
+            <div class="tab-content">
+                <div class="tab-pane fade show active" id="login-pane">
+                    <div class="mb-3">
+                        <label for="loginEmail" class="form-label">Email</label>
+                        <input id="loginEmail" class="form-control" type="email" placeholder="you@example.com">
+                    </div>
+                    <div class="mb-3">
+                        <label for="loginPassword" class="form-label">Пароль</label>
+                        <input id="loginPassword" class="form-control" type="password" placeholder="Ваш пароль">
+                    </div>
+                    <button class="btn btn-primary w-100 btn-cta" onclick="loginUser()">Увійти</button>
+                </div>
+
+                <div class="tab-pane fade" id="register-pane">
+                    <div class="mb-3">
+                        <label for="registerUsername" class="form-label">Ім'я</label>
+                        <input id="registerUsername" class="form-control" type="text" placeholder="Ваше ім'я">
+                    </div>
+                    <div class="mb-3">
+                        <label for="registerEmail" class="form-label">Email</label>
+                        <input id="registerEmail" class="form-control" type="email" placeholder="you@example.com">
+                    </div>
+                    <div class="mb-3">
+                        <label for="registerPassword" class="form-label">Пароль</label>
+                        <input id="registerPassword" class="form-control" type="password" placeholder="Мінімум 6 символів">
+                    </div>
+                    <button class="btn btn-success w-100 btn-cta" onclick="registerUser()">Створити акаунт</button>
+                </div>
+            </div>
+
+            <div id="auth-status" class="mt-3"></div>
+        </div>
+    </section>
+
+    <!-- Main Container -->
+    <div class="container-fluid main-container d-none" id="app-shell">
+        
+        <!-- HOME PAGE -->
+        <div id="home" class="page active">
+            <div class="hero-section">
+                <div class="container py-5">
+                    <div class="row align-items-center">
+                        <div class="col-lg-7">
+                            <h1 class="display-4 fw-bold mb-4">Smartwatch-First Аналітика Навантаження</h1>
+                            <p class="lead mb-4">Основний потік даних - зі смарт-годинника. Імпорт CSV/XLSX/JSON залишається як запасний варіант.</p>
+                            <div class="kpi-strip mb-4">
+                                <div class="kpi-chip"><span>Realtime Pulse</span><strong>HR</strong></div>
+                                <div class="kpi-chip"><span>Smart Volume</span><strong>Load</strong></div>
+                                <div class="kpi-chip"><span>AI Signals</span><strong>Recovery</strong></div>
+                            </div>
+                            <div class="d-flex flex-wrap gap-2">
+                                <button class="btn btn-primary btn-cta" onclick="changePage('import')">
+                                    <i class="bi bi-smartwatch"></i> Підключити дані
+                                </button>
+                                <button class="btn btn-outline-light btn-ghost" onclick="loadSampleData()">
+                                    <i class="bi bi-lightning-charge"></i> Демо потік
+                                </button>
+                            </div>
+                        </div>
+                        <div class="col-lg-5 mt-4 mt-lg-0">
+                            <div class="hero-spotlight">
+                                <div class="hero-spotlight-title">Insightful</div>
+                                <div class="hero-spotlight-shell">
+                                    <div class="hero-spotlight-topbar">
+                                        <span class="hero-spotlight-icon"><i class="bi bi-list"></i></span>
+                                        <span class="hero-spotlight-brand">ŌURA</span>
+                                        <span class="hero-spotlight-icon hero-spotlight-icon--right"><i class="bi bi-record-circle"></i></span>
+                                    </div>
+
+                                    <div class="hero-mini-stats">
+                                        <div class="hero-mini-stat">
+                                            <span id="hero-readiness-mini">88</span>
+                                            <small>Readiness</small>
+                                        </div>
+                                        <div class="hero-mini-stat">
+                                            <span id="hero-sleep-mini">84</span>
+                                            <small>Sleep</small>
+                                        </div>
+                                        <div class="hero-mini-stat">
+                                            <span id="hero-activity-mini">91</span>
+                                            <small>Activity</small>
+                                        </div>
+                                        <div class="hero-mini-stat">
+                                            <span id="hero-cycle-mini">6</span>
+                                            <small>Cycle day</small>
+                                        </div>
+                                    </div>
+
+                                    <div class="hero-readiness-gauge">
+                                        <div class="hero-readiness-arc">
+                                            <span class="hero-readiness-track"></span>
+                                            <span class="hero-readiness-progress"></span>
+                                            <span class="hero-readiness-spark"></span>
+                                        </div>
+                                        <div class="hero-readiness-score" id="hero-readiness-score">88</div>
+                                        <div class="hero-readiness-label" id="hero-readiness-label">READY TO TRAIN</div>
+                                        <div class="hero-readiness-copy" id="hero-readiness-copy">Go get it.</div>
+                                        <p class="hero-readiness-note" id="hero-readiness-note">A great night's sleep can lift readiness and make today a better training day.</p>
+                                    </div>
+
+                                    <div class="hero-swipe-card">
+                                        <div>
+                                            <strong id="hero-bottom-metric-title">Sleep</strong>
+                                            <span id="hero-bottom-metric-value">Good</span>
+                                        </div>
+                                        <i class="bi bi-chevron-right"></i>
+                                    </div>
+
+                                    <div class="hero-tabs">
+                                        <span class="active" id="hero-tab-left">Cycle Tracking</span>
+                                        <span id="hero-tab-right">Daytime Stress</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Features -->
+            <div class="container py-5">
+                <div class="row dashboard-features g-3">
+                    <div class="col-md-3">
+                        <div class="feature-item feature-item-tall">
+                            <i class="bi bi-smartwatch"></i>
+                            <h5>Смарт-годинник</h5>
+                            <p>HR, Steps, Duration, Recovery</p>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="feature-item">
+                            <i class="bi bi-graph-up"></i>
+                            <h5>Аналіз</h5>
+                            <p>15+ метрик</p>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="feature-item">
+                            <i class="bi bi-magic"></i>
+                            <h5>Прогноз</h5>
+                            <p>3 моделі ML</p>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="feature-item feature-item-wide">
+                            <i class="bi bi-chat-dots"></i>
+                            <h5>Рекомендації</h5>
+                            <p>Персоналізовані</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Stats -->
+            <div id="home-stats" class="d-none">
+                <div class="container py-4">
+                    <h3 class="mb-4">Статистика поточних даних</h3>
+                    <div class="row g-3">
+                        <div class="col-md-3">
+                            <div class="stat-card stat-card--glow tone-cyan">
+                                <h6>Сесії</h6>
+                                <h3 id="stat-sessions">-</h3>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="stat-card stat-card--glow tone-blue">
+                                    <h6>ЧСС (середня)</h6>
+                                <h3 id="stat-avg-hr">-</h3>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="stat-card stat-card--glow tone-amber">
+                                <h6>Тривалість</h6>
+                                <h3 id="stat-duration">-</h3>
+                            </div>
+                        </div>
+                        <div class="col-md-3">
+                            <div class="stat-card stat-card--glow tone-pink">
+                                <h6>Кроки</h6>
+                                <h3 id="stat-steps">-</h3>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- IMPORT PAGE -->
+        <div id="import" class="page">
+            <div class="container py-4">
+                <h2 class="mb-2 section-title"><i class="bi bi-smartwatch"></i> Дані зі смарт-годинника</h2>
+                <p class="text-secondary mb-4">Основний сценарій: синхронізація експорту з годинника. Ручне завантаження файлу - альтернативний шлях.</p>
+                <div class="device-pills mb-4">
+                    <span class="device-pill">Apple Watch</span>
+                    <span class="device-pill">Garmin</span>
+                    <span class="device-pill">Polar</span>
+                    <span class="device-pill">Xiaomi</span>
+                    <span class="device-pill">Fitbit</span>
+                </div>
+                
+                <div class="row">
+                    <div class="col-md-6">
+                        <div class="card">
+                            <div class="card-header header-primary">
+                                <h5 class="mb-0">Імпорт експорту з годинника</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label for="fileInput" class="form-label visually-hidden" id="fileInputLabel">Оберіть файл (CSV, XLSX, JSON)</label>
+                                    <input type="file" class="form-control d-none" id="fileInput" accept=".csv,.xlsx,.xls,.json">
+                                    <div class="d-flex gap-2 align-items-center">
+                                        <button type="button" class="btn btn-light" id="fileButton">Оберіть файл (CSV, XLSX, JSON)</button>
+                                        <small id="fileName" class="form-text text-muted">Файл не вибрано</small>
+                                    </div>
+                                    <small class="form-text text-muted" id="fileHelper">Підійдуть експорти зі smartwatch-платформ</small>
+                                </div>
+                                <button class="btn btn-primary w-100" onclick="uploadFile()">
+                                    <i class="bi bi-cloud-upload"></i> Завантажити
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-6">
+                        <div class="card">
+                            <div class="card-header header-success">
+                                <h5 class="mb-0">Демо дані</h5>
+                            </div>
+                            <div class="card-body">
+                                <p class="card-text" id="demoCardText">Використайте демо-потік, якщо ще не експортували дані з годинника</p>
+                                <button class="btn btn-success w-100" onclick="loadSampleData()">
+                                    <i class="bi bi-lightning"></i> Завантажити демо
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Data Preview -->
+                <div id="preview-section" class="d-none" style="margin-top: 20px;">
+                    <h4 class="mb-3">Перегляд даних</h4>
+                    <div class="table-responsive">
+                        <table class="table table-striped table-premium" id="previewTable">
+                            <thead></thead>
+                            <tbody></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Loading Status -->
+                <div id="status" class="mt-4"></div>
+            </div>
+        </div>
+
+        <!-- PROFILE PAGE -->
+        <div id="profile" class="page">
+            <div class="container py-4">
+                <h2 class="mb-2 section-title"><i class="bi bi-person-badge"></i> Профіль користувача</h2>
+                <p class="section-kicker">Оновлюйте персональні дані для точнішої аналітики, прогнозу та рекомендацій.</p>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-cyan">
+                            <h6 id="profile-role-label">Роль</h6>
+                            <h3 id="profile-role">user</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-blue">
+                            <h6 id="profile-status-label">Статус акаунта</h6>
+                            <h3 id="profile-account-status">active</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-amber">
+                            <h6 id="profile-admin-label">Доступ до керування</h6>
+                            <h3 id="profile-admin-access">-</h3>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header header-primary">
+                                <h5 class="mb-0">Редагування профілю</h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="profileForm" class="row g-3">
+                                    <div class="col-md-6">
+                                        <label for="profileUsername" class="form-label">Ім'я</label>
+                                        <input id="profileUsername" class="form-control" type="text" placeholder="Ваше ім'я">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="profileEmail" class="form-label">Email</label>
+                                        <input id="profileEmail" class="form-control" type="email" placeholder="you@example.com">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileAge" class="form-label">Вік</label>
+                                        <input id="profileAge" class="form-control" type="number" min="1" max="120" placeholder="28">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileSex" class="form-label">Стать</label>
+                                        <select id="profileSex" class="form-select">
+                                            <option value="">-</option>
+                                            <option value="male">Чоловіча</option>
+                                            <option value="female">Жіноча</option>
+                                            <option value="other">Інша</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileHeight" class="form-label">Ріст, см</label>
+                                        <input id="profileHeight" class="form-control" type="number" min="50" max="260" step="0.1" placeholder="178">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileWeight" class="form-label">Вага, кг</label>
+                                        <input id="profileWeight" class="form-control" type="number" min="20" max="300" step="0.1" placeholder="74">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileBpSys" class="form-label">Тиск сист.</label>
+                                        <input id="profileBpSys" class="form-control" type="number" min="40" max="260" placeholder="120">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="profileBpDia" class="form-label">Тиск діаст.</label>
+                                        <input id="profileBpDia" class="form-control" type="number" min="30" max="180" placeholder="80">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="profileRestHr" class="form-label">Пульс у спокої</label>
+                                        <input id="profileRestHr" class="form-control" type="number" min="20" max="140" step="0.1" placeholder="58">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="profileHrv" class="form-label">HRV baseline</label>
+                                        <input id="profileHrv" class="form-control" type="number" min="0" step="0.1" placeholder="52">
+                                    </div>
+                                    <div class="col-12 d-flex gap-2 flex-wrap">
+                                        <button type="button" class="btn btn-primary" onclick="saveProfile()"><i class="bi bi-save"></i> Зберегти профіль</button>
+                                        <button type="button" class="btn btn-outline-light" onclick="loadProfileData()"><i class="bi bi-arrow-clockwise"></i> Оновити дані</button>
+                                    </div>
+                                </form>
+                                <div id="profile-status" class="mt-3"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header header-success">
+                                <h5 class="mb-0">Додати нове тренування</h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="workoutForm" class="row g-3">
+                                    <div class="col-md-6">
+                                        <label for="workoutName" class="form-label">Назва тренування</label>
+                                        <input id="workoutName" class="form-control" type="text" placeholder="Напр. Легкий біг">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="workoutType" class="form-label">Тип активності</label>
+                                        <select id="workoutType" class="form-select">
+                                            <option value="run">Біг</option>
+                                            <option value="walk">Ходьба</option>
+                                            <option value="bike">Вело</option>
+                                            <option value="gym">Зал</option>
+                                            <option value="other">Інше</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="workoutDate" class="form-label">Дата</label>
+                                        <input id="workoutDate" class="form-control" type="datetime-local">
+                                    </div>
+                                    <div class="col-md-6">
+                                        <label for="workoutIntensity" class="form-label">Інтенсивність</label>
+                                        <select id="workoutIntensity" class="form-select">
+                                            <option value="low">Низька</option>
+                                            <option value="medium" selected>Середня</option>
+                                            <option value="high">Висока</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutHr" class="form-label">Пульс</label>
+                                        <input id="workoutHr" class="form-control" type="number" min="30" max="220" step="0.1" placeholder="142">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutDuration" class="form-label">Тривалість, хв</label>
+                                        <input id="workoutDuration" class="form-control" type="number" min="1" step="0.1" placeholder="45">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutSteps" class="form-label">Кроки</label>
+                                        <input id="workoutSteps" class="form-control" type="number" min="0" step="1" placeholder="6500">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutDistance" class="form-label">Дистанція, км</label>
+                                        <input id="workoutDistance" class="form-control" type="number" min="0" step="0.1" placeholder="6.2">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutCalories" class="form-label">Калорії</label>
+                                        <input id="workoutCalories" class="form-control" type="number" min="0" step="0.1" placeholder="420">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="workoutNotes" class="form-label">Примітка</label>
+                                        <input id="workoutNotes" class="form-control" type="text" placeholder="Самопочуття, маршрут, тощо">
+                                    </div>
+                                    <div class="col-12 d-flex gap-2 flex-wrap">
+                                        <button type="button" class="btn btn-success" onclick="addWorkout()"><i class="bi bi-plus-circle"></i> Додати тренування</button>
+                                        <button type="button" class="btn btn-outline-light" onclick="prefillWorkoutDate()"><i class="bi bi-calendar2-event"></i> Сьогодні</button>
+                                    </div>
+                                </form>
+                                <div id="workout-status" class="mt-3"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-3 mt-1">
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-cyan">
+                            <h6 id="profile-bmi-label">BMI</h6>
+                            <h3 id="profile-bmi">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-blue">
+                            <h6 id="profile-bp-label">Тиск</h6>
+                            <h3 id="profile-bp">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="stat-card stat-card--glow tone-amber">
+                            <h6 id="profile-resting-hr-label">Пульс у спокої</h6>
+                            <h3 id="profile-resting-hr">-</h3>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ADMIN PAGE -->
+        <div id="admin" class="page">
+            <div class="container-fluid py-4">
+                <h2 class="mb-2 section-title"><i class="bi bi-shield-lock"></i> Адмін-панель</h2>
+                <p class="section-kicker">Керування користувачами, блокування, видалення та моніторинг активності.</p>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-cyan">
+                            <h6>Користувачі</h6>
+                            <h3 id="admin-total-users">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-blue">
+                            <h6>Адміни</h6>
+                            <h3 id="admin-total-admins">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-amber">
+                            <h6>Активні</h6>
+                            <h3 id="admin-total-active">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-pink">
+                            <h6>Заблоковані</h6>
+                            <h3 id="admin-total-blocked">-</h3>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="admin-status" class="mb-3"></div>
+
+                <div class="row g-3">
+                    <div class="col-xl-7">
+                        <div class="card h-100">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span>Керування профілями</span>
+                                <button class="btn btn-sm btn-outline-light" onclick="loadAdminDashboard()">Оновити</button>
+                            </div>
+                            <div class="card-body">
+                                <div class="table-responsive">
+                                    <table class="table table-striped table-hover align-middle table-premium">
+                                        <thead>
+                                            <tr>
+                                                <th>Користувач</th>
+                                                <th>Email</th>
+                                                <th>Роль</th>
+                                                <th>Статус</th>
+                                                <th>Дії</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="admin-users-table"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-xl-5">
+                        <div class="card h-100">
+                            <div class="card-header d-flex justify-content-between align-items-center">
+                                <span>Моніторинг активності</span>
+                                <button class="btn btn-sm btn-outline-light" onclick="loadAdminActivity()">Оновити</button>
+                            </div>
+                            <div class="card-body">
+                                <div class="table-responsive">
+                                    <table class="table table-striped table-hover align-middle table-premium">
+                                        <thead>
+                                            <tr>
+                                                <th>Час</th>
+                                                <th>Дія</th>
+                                                <th>Хто</th>
+                                                <th>Ціль</th>
+                                                <th>Деталі</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="admin-activity-table"></tbody>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ANALYSIS PAGE -->
+        <div id="analysis" class="page">
+            <div class="container-fluid py-4 analysis-page">
+                <h2 class="mb-4 section-title"><i class="bi bi-graph-up"></i> Аналіз тренування</h2>
+                <p class="section-kicker">Операційна панель навантаження на базі даних зі смарт-годинника</p>
+
+                <!-- Summary Cards -->
+                <div class="row g-3 mb-4 kpi-sticky-mobile" id="analysis-cards">
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-cyan">
+                            <h6>Сесії</h6>
+                            <h3 id="analysis-sessions">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-blue">
+                            <h6>Середня ЧСС</h6>
+                            <h3 id="analysis-avg-hr">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-amber">
+                            <h6>Тривалість</h6>
+                            <h3 id="analysis-duration">-</h3>
+                        </div>
+                    </div>
+                    <div class="col-md-3">
+                        <div class="stat-card stat-card--glow tone-pink">
+                            <h6>Навантаження</h6>
+                            <h3 id="analysis-load">-</h3>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Charts + AI Insights -->
+                <div class="row g-3 mb-4">
+                    <div class="col-xl-8">
+                        <div class="row g-3">
+                            <div class="col-lg-6">
+                                <div class="card chart-card">
+                                    <div class="card-header">ЧСС по часу</div>
+                                    <div class="card-body">
+                                        <div id="chart-hr" class="chart-shell"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card chart-card">
+                                    <div class="card-header">Тривалість тренування</div>
+                                    <div class="card-body">
+                                        <div id="chart-duration" class="chart-shell"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card chart-card">
+                                    <div class="card-header">Кроки</div>
+                                    <div class="card-body">
+                                        <div id="chart-steps" class="chart-shell"></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="col-lg-6">
+                                <div class="card chart-card">
+                                    <div class="card-header">Розподіл інтенсивності</div>
+                                    <div class="card-body">
+                                        <div id="chart-intensity" class="chart-shell"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-xl-4">
+                        <div class="card insights-panel h-100">
+                            <div class="card-header">AI Інсайти</div>
+                            <div class="card-body d-flex flex-column gap-3">
+                                <div class="insight-box">
+                                    <div class="insight-label"><span id="insight-risk-icon" class="insight-icon tone-safe"><i class="bi bi-shield-check"></i></span>Ризик перевантаження</div>
+                                    <div id="insight-risk" class="insight-value">Очікуємо дані...</div>
+                                </div>
+                                <div class="insight-box">
+                                    <div class="insight-label"><span id="insight-focus-icon" class="insight-icon tone-focus"><i class="bi bi-bullseye"></i></span>Фокус наступної сесії</div>
+                                    <div id="insight-focus" class="insight-value">Очікуємо дані...</div>
+                                </div>
+                                <div class="insight-box">
+                                    <div class="insight-label"><span id="insight-trend-icon" class="insight-icon tone-trend"><i class="bi bi-graph-up-arrow"></i></span>Тренд навантаження</div>
+                                    <div id="insight-trend" class="insight-value">Очікуємо дані...</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-3 mb-4">
+                    <div class="col-xl-7">
+                        <div class="card indicator-summary-card h-100">
+                            <div class="card-header">Показники, які бачить система</div>
+                            <div class="card-body">
+                                <p class="text-secondary mb-3" id="indicator-coverage-note">Система оцінює фізіологічні, активнісні, відновлювальні та розраховані метрики з даних годинника.</p>
+                                <div id="indicator-coverage" class="indicator-groups"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="col-xl-5">
+                        <div class="card recovery-summary-card h-100">
+                            <div class="card-header">Відновлення і тренди</div>
+                            <div class="card-body d-flex flex-column gap-3">
+                                <div class="recovery-score">
+                                    <div>
+                                        <span class="metric-label" id="recovery-readiness-label">Готовність до навантаження</span>
+                                        <strong id="recovery-readiness">-</strong>
+                                    </div>
+                                    <span class="metric-badge" id="recovery-readiness-badge">-</span>
+                                </div>
+                                <div class="recovery-grid">
+                                    <div class="mini-metric">
+                                        <span id="recovery-sleep-label">Сон</span>
+                                        <strong id="recovery-sleep">-</strong>
+                                    </div>
+                                    <div class="mini-metric">
+                                        <span id="recovery-hrv-label">HRV</span>
+                                        <strong id="recovery-hrv">-</strong>
+                                    </div>
+                                    <div class="mini-metric">
+                                        <span id="recovery-resting-hr-label">Пульс у спокої</span>
+                                        <strong id="recovery-resting-hr">-</strong>
+                                    </div>
+                                </div>
+                                <div class="trend-grid" id="trend-summary"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="row g-3">
+                    <div class="col-12">
+                        <div class="card data-note-card">
+                            <div class="card-header">Якість даних</div>
+                            <div class="card-body">
+                                <p class="mb-0 text-secondary">
+                                    Порада: найкраща точність прогнозу досягається при безперервному потоці даних за 7-14 днів із годинника.
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- FORECAST PAGE -->
+        <div id="forecast" class="page">
+            <div class="container py-4">
+                <h2 class="mb-4 section-title"><i class="bi bi-magic"></i> Прогноз навантаження</h2>
+                <p class="section-kicker">Сценарне планування наступних тренувань на основі поточного профілю</p>
+
+                <div class="row">
+                    <div class="col-md-4 mb-4">
+                        <div class="card">
+                            <div class="card-header header-primary">
+                                <h5 class="mb-0">Параметри прогнозу</h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label for="modelSelect" class="form-label">Модель ML</label>
+                                    <select class="form-select" id="modelSelect">
+                                        <option value="linear">Лінійна регресія</option>
+                                        <option value="random_forest">Random Forest</option>
+                                        <option value="gradient_boost">Gradient Boosting</option>
+                                    </select>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label for="daysSelect" class="form-label">Період прогнозу</label>
+                                    <select class="form-select" id="daysSelect">
+                                        <option value="1">1 день</option>
+                                        <option value="7" selected>7 днів</option>
+                                        <option value="14">14 днів</option>
+                                        <option value="30">30 днів</option>
+                                    </select>
+                                </div>
+
+                                <button class="btn btn-primary w-100" onclick="generateForecast()">
+                                    <i class="bi bi-play"></i> Генерувати прогноз
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="card forecast-support-card mt-3">
+                            <div class="card-header">Мінімум для прогнозу</div>
+                            <div class="card-body">
+                                <p class="text-secondary mb-3" id="forecast-data-note">Система краще працює, коли доступні пульс, тривалість і хоча б кроки або дистанція.</p>
+                                <div id="forecast-minimum-data" class="requirements-grid mb-3"></div>
+                                <div class="small text-uppercase text-secondary mb-2" id="forecast-extra-groups-title">Додаткові групи, які враховуються</div>
+                                <div id="forecast-coverage-mini" class="indicator-groups indicator-groups--compact"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-md-8">
+                        <div id="forecast-empty" class="empty-state empty-state-panel mb-4">
+                            <div class="empty-state-icon"><i class="bi bi-graph-up-arrow"></i></div>
+                            <h5>Прогноз ще не згенеровано</h5>
+                            <p>Виберіть модель і період, щоб побачити сценарії навантаження, точність і графік майбутніх тренувань.</p>
+                        </div>
+
+                        <!-- Forecast Results -->
+                        <div id="forecast-results" class="d-none">
+                            <div class="row g-3 mb-4 forecast-kpi-grid kpi-sticky-mobile">
+                                <div class="col-md-4">
+                                    <div class="stat-card stat-card--glow tone-cyan">
+                                        <h6>Прогноз ЧСС</h6>
+                                        <h3 id="forecast-load">-</h3>
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <div class="stat-card stat-card--glow tone-amber">
+                                        <h6>Категорія</h6>
+                                        <h3 id="forecast-category" style="color: #FFC107;">-</h3>
+                                    </div>
+                                </div>
+                                <div class="col-md-4">
+                                    <div class="stat-card stat-card--glow tone-blue">
+                                        <h6>Точність моделі</h6>
+                                        <h3 id="forecast-r2">-</h3>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card forecast-scenarios-card">
+                                <div class="card-header">Сценарії навантаження</div>
+                                <div class="card-body">
+                                    <div class="scenario-grid">
+                                        <div class="scenario-chip">
+                                            <span class="scenario-label">Консервативний</span>
+                                            <strong id="scenario-conservative">-</strong>
+                                        </div>
+                                        <div class="scenario-chip">
+                                            <span class="scenario-label">Базовий</span>
+                                            <strong id="scenario-baseline">-</strong>
+                                        </div>
+                                        <div class="scenario-chip">
+                                            <span class="scenario-label">Агресивний</span>
+                                            <strong id="scenario-aggressive">-</strong>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="card forecast-outlook-card">
+                                <div class="card-header" id="forecast-outlook-title">Прогноз стану (здоров'я + тренування)</div>
+                                <div class="card-body">
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-health-label">Стан здоров'я</span>
+                                                <strong id="forecast-health-status">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-training-label">Стан тренувань</span>
+                                                <strong id="forecast-training-status">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-load-change-label">Зміна навантаження</span>
+                                                <strong id="forecast-load-change">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-overload-label">Ризик перевантаження</span>
+                                                <strong id="forecast-overload-risk">-</strong>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="row g-3 mb-3">
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-hr-label">Прогноз пульсу</span>
+                                                <strong id="forecast-hr-status">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-calories-label">Прогноз калорій</span>
+                                                <strong id="forecast-calories-status">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-weight-label">Тренд ваги</span>
+                                                <strong id="forecast-weight-status">-</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-md-6 col-xl-3">
+                                            <div class="mini-metric">
+                                                <span id="forecast-meals-label">Прийоми їжі</span>
+                                                <strong id="forecast-meals-status">-</strong>
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="recommendation-box mb-2" id="forecast-next-text">
+                                        <i class="bi bi-activity"></i> Прогноз буде доступний після генерації.
+                                    </div>
+
+                                    <div class="small text-uppercase text-secondary mb-2" id="forecast-next-actions-title">Що робити далі</div>
+                                    <div id="forecast-next-actions"></div>
+                                </div>
+                            </div>
+
+                            <div class="card profile-effect-card">
+                                <div class="card-header">Вплив профілю на прогноз</div>
+                                <div class="card-body">
+                                    <div class="row g-3 mb-2">
+                                        <div class="col-lg-4 col-md-6">
+                                            <div id="forecast-profile-factor-gauge" class="chart-shell profile-gauge-shell"></div>
+                                            <div class="mini-metric">
+                                                <span id="forecast-profile-factor-label">Коефіцієнт профілю</span>
+                                                <strong id="forecast-profile-factor">1.00x</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-lg-4 col-md-6">
+                                            <div id="forecast-profile-recovery-gauge" class="chart-shell profile-gauge-shell"></div>
+                                            <div class="mini-metric">
+                                                <span id="forecast-profile-recovery-label">Дод. дні відновлення</span>
+                                                <strong id="forecast-profile-recovery-days">0</strong>
+                                            </div>
+                                        </div>
+                                        <div class="col-lg-4 col-md-12">
+                                            <div id="forecast-profile-risk-gauge" class="chart-shell profile-gauge-shell"></div>
+                                            <div class="mini-metric">
+                                                <span id="forecast-profile-risk-label">Рівень профільного ризику</span>
+                                                <strong id="forecast-profile-risk-level">Низький</strong>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="small text-uppercase text-secondary mb-2" id="forecast-profile-flags-title">Профільні ризик-флаги</div>
+                                    <div id="forecast-profile-flags"></div>
+                                </div>
+                            </div>
+
+                            <div class="card">
+                                <div class="card-header">Прогноз на кілька днів</div>
+                                <div class="card-body">
+                                    <div id="chart-forecast" class="chart-shell"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Status -->
+                <div id="forecast-status" class="mt-4"></div>
+            </div>
+        </div>
+
+        <!-- SUPPORT PAGE -->
+        <div id="support" class="page">
+            <div class="container py-4">
+                <h2 class="mb-2 section-title" id="support-title"><i class="bi bi-robot"></i> AI Підтримка</h2>
+                <p class="section-kicker" id="support-kicker">Поставте запитання про відновлення, навантаження або план тренувань - асистент відповість на базі ваших даних.</p>
+
+                <div class="card support-chat-card">
+                    <div class="card-header d-flex align-items-center justify-content-between">
+                        <span id="support-chat-header">Чат з AI-асистентом</span>
+                        <button class="btn btn-outline-light btn-sm" id="support-clear-btn" onclick="clearSupportChat()"><i class="bi bi-trash3"></i> Очистити</button>
+                    </div>
+                    <div class="card-body">
+                        <div id="support-chat-messages" class="support-chat-messages"></div>
+                        <div id="support-chat-suggestions" class="support-chat-suggestions"></div>
+                        <div class="support-chat-composer">
+                            <textarea id="support-chat-input" class="form-control" rows="2" placeholder="Напишіть запит..." maxlength="500"></textarea>
+                            <button class="btn btn-primary" id="support-send-btn" onclick="sendSupportMessage()"><i class="bi bi-send"></i> Надіслати</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- RECOMMENDATIONS PAGE -->
+        <div id="recommendations" class="page">
+            <div class="container py-4">
+                <h2 class="mb-4 section-title"><i class="bi bi-chat-dots"></i> Персоналізовані рекомендації</h2>
+
+                <div class="card recommendations-support-card mb-4">
+                    <div class="card-header">Які дані система враховує</div>
+                    <div class="card-body">
+                        <p class="text-secondary mb-3" id="recommendations-data-note">Рекомендації формуються з фізіологічних, активнісних, відновлювальних і розрахованих метрик.</p>
+                        <div id="recommendations-coverage-mini" class="indicator-groups indicator-groups--compact"></div>
+                    </div>
+                </div>
+
+                <div class="card profile-effect-card mb-4">
+                    <div class="card-header">Персональний вплив профілю</div>
+                    <div class="card-body">
+                        <p class="text-secondary mb-3" id="recommendations-profile-note">Рекомендації адаптуються на основі антропометрії та кардіо-показників профілю.</p>
+                        <div id="recommendations-profile-risk-gauge" class="chart-shell profile-gauge-shell profile-gauge-shell--wide mb-3"></div>
+                        <div id="recommendations-profile-flags"></div>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <h4 id="recs-title-personal"><i class="bi bi-person-check"></i> Персонально для вас</h4>
+                    <div id="recs-personal"></div>
+                </div>
+
+                <!-- Recovery -->
+                <div class="mb-4">
+                    <h4 id="recs-title-recovery"><i class="bi bi-heart"></i> Відновлення</h4>
+                    <div id="recs-recovery"></div>
+                </div>
+
+                <!-- Intensity -->
+                <div class="mb-4">
+                    <h4 id="recs-title-intensity"><i class="bi bi-lightning"></i> Інтенсивність</h4>
+                    <div id="recs-intensity"></div>
+                </div>
+
+                <!-- Volume -->
+                <div class="mb-4">
+                    <h4 id="recs-title-volume"><i class="bi bi-graph-up"></i> Обсяг</h4>
+                    <div id="recs-volume"></div>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer mt-5 py-3">
+        <div class="container text-center">
+            <p class="mb-0">&copy; 2026 LoadMind Analytics | Smartwatch-first система прогнозування тренувального навантаження</p>
+        </div>
+    </footer>
+
+    <!-- Scripts -->
+    <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script defer src="{{ url_for('static', filename='js/i18n.js') }}?v=20260419-1"></script>
+    <script defer src="{{ url_for('static', filename='js/app.js') }}?v=20260419-1"></script>
+</body>
+</html>
